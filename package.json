@@ -1,0 +1,39 @@
+{
+  "name": "plurk-mcp",
+  "version": "0.1.0",
+  "description": "A guarded Plurk MCP execution layer for OpenClaw.",
+  "type": "module",
+  "main": "dist/src/index.js",
+  "types": "dist/src/index.d.ts",
+  "bin": {
+    "plurk-mcp": "dist/src/bin/plurk-mcp.js",
+    "plurk-mcp-debug": "dist/src/bin/plurk-mcp-debug.js"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "clean": "rm -rf dist",
+    "lint": "tsc --noEmit -p tsconfig.json",
+    "test": "npm run build --silent && node --test dist/test/*.js"
+  },
+  "keywords": [
+    "mcp",
+    "plurk",
+    "openclaw"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.13.2",
+    "zod": "^3.24.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.8.3"
+  }
+}
