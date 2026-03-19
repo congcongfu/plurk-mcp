@@ -54,20 +54,43 @@ export function toServiceError(
   });
 }
 
+const SENSITIVE_KEY_PATTERN =
+  /secret|token|authorization|signature|oauth|app[_-]?key|consumer[_-]?key|credential/i;
+
+function sanitizeValue(
+  value: unknown,
+  seen: WeakSet<object>,
+): unknown {
+  if (Array.isArray(value)) {
+    return value.map((item) => sanitizeValue(item, seen));
+  }
+
+  if (!value || typeof value !== "object") {
+    return value;
+  }
+
+  if (seen.has(value)) {
+    return "[circular]";
+  }
+
+  seen.add(value);
+  const output: Record<string, unknown> = {};
+  for (const [key, rawValue] of Object.entries(value)) {
+    if (SENSITIVE_KEY_PATTERN.test(key)) {
+      output[key] = "[redacted]";
+      continue;
+    }
+
+    output[key] = sanitizeValue(rawValue, seen);
+  }
+
+  return output;
+}
+
 export function sanitizeErrorMetadata(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object") {
     return {};
   }
 
-  const output: Record<string, unknown> = {};
-  for (const [key, rawValue] of Object.entries(value)) {
-    if (/secret|token|authorization|signature/i.test(key)) {
-      output[key] = "[redacted]";
-      continue;
-    }
-
-    output[key] = rawValue;
-  }
-
-  return output;
+  return sanitizeValue(value, new WeakSet<object>()) as Record<string, unknown>;
 }

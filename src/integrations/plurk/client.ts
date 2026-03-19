@@ -20,12 +20,34 @@ const API_BASE_URL = "https://www.plurk.com";
 
 type FetchImplementation = typeof fetch;
 
-interface PlurkClientOptions {
+export interface PlurkClientOptions {
   readonly consumerKey: string;
   readonly consumerSecret: string;
   readonly accessToken: string;
   readonly accessTokenSecret: string;
   readonly fetchImplementation?: FetchImplementation;
+}
+
+export interface PlurkClientLike {
+  getOwnProfile(): Promise<ProfileData>;
+  getAlerts(): Promise<AlertEvent[]>;
+  getMentionsContext(
+    operatorNickName: string,
+    limit?: number,
+  ): Promise<MentionContext[]>;
+  getThreadContext(
+    plurkId: number,
+    operatorNickName: string,
+  ): Promise<ThreadContext>;
+  createPlurk(input: {
+    readonly content: string;
+    readonly qualifier?: string;
+  }): Promise<WriteResult>;
+  createReply(input: {
+    readonly plurkId: number;
+    readonly content: string;
+    readonly qualifier?: string;
+  }): Promise<WriteResult>;
 }
 
 type RequestParams = Record<string, string | number | boolean>;
@@ -78,7 +100,7 @@ function translateUpstreamError(
   });
 }
 
-export class PlurkClient {
+export class PlurkClient implements PlurkClientLike {
   private readonly fetchImplementation: FetchImplementation;
 
   public constructor(private readonly options: PlurkClientOptions) {

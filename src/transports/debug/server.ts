@@ -1,7 +1,10 @@
 import http from "node:http";
 import { once } from "node:events";
 
-import type { SanitizedConfigSummary } from "../../domain/types.js";
+import type {
+  PlurkCredentialsInput,
+  SanitizedConfigSummary,
+} from "../../domain/types.js";
 import { sanitizeErrorMetadata, toServiceError } from "../../domain/errors.js";
 import type { PlurkApplication } from "../../services/plurkApplication.js";
 
@@ -38,6 +41,11 @@ function renderPage(config: SanitizedConfigSummary): string {
         display: grid;
         gap: 16px;
         grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      }
+      .credential-grid {
+        display: grid;
+        gap: 12px;
+        grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
       }
       .card {
         border: 1px solid #cfb698;
@@ -105,10 +113,39 @@ function renderPage(config: SanitizedConfigSummary): string {
         <div class="pill">timezone ${config.timeZone}</div>
         <div class="pill">daily posts ${config.dailyPostLimit}</div>
         <div class="pill">reply cooldown ${config.replyCooldownMinutes}m</div>
+        <div class="pill">credentials ${config.credentialMode}</div>
         <pre id="config-output">${JSON.stringify(config, null, 2)}</pre>
       </section>
 
+      <section class="card">
+        <h2>Request Credentials</h2>
+        <p class="small">Credentials stay in this page session and are sent in JSON request bodies only.</p>
+        <div class="credential-grid">
+          <div>
+            <label for="cred-app-key">App Key</label>
+            <input id="cred-app-key" type="text" placeholder="Plurk app key" />
+          </div>
+          <div>
+            <label for="cred-app-secret">App Secret</label>
+            <input id="cred-app-secret" type="password" placeholder="Plurk app secret" />
+          </div>
+          <div>
+            <label for="cred-access-token">Access Token</label>
+            <input id="cred-access-token" type="password" placeholder="Plurk access token" />
+          </div>
+          <div>
+            <label for="cred-access-token-secret">Access Token Secret</label>
+            <input id="cred-access-token-secret" type="password" placeholder="Plurk access token secret" />
+          </div>
+        </div>
+      </section>
+
       <div class="grid">
+        <section class="card">
+          <h2>Active Account</h2>
+          <pre id="account-output">No account resolved yet.</pre>
+        </section>
+
         <section class="card">
           <h2>Read Actions</h2>
           <button data-action="me">Load Profile</button>
@@ -160,45 +197,76 @@ function renderPage(config: SanitizedConfigSummary): string {
         document.getElementById(id).textContent = JSON.stringify(payload, null, 2);
       }
 
+      function getValue(id) {
+        return document.getElementById(id).value || "";
+      }
+
+      function getCredentials() {
+        return {
+          appKey: getValue("cred-app-key"),
+          appSecret: getValue("cred-app-secret"),
+          accessToken: getValue("cred-access-token"),
+          accessTokenSecret: getValue("cred-access-token-secret")
+        };
+      }
+
+      function setActiveAccount(account) {
+        document.getElementById("account-output").textContent = JSON.stringify(account, null, 2);
+      }
+
+      async function requestCredentialed(url, payload) {
+        return requestJson(url, {
+          method: "POST",
+          body: JSON.stringify({
+            credentials: getCredentials(),
+            ...payload
+          })
+        });
+      }
+
+      function handleCredentialedPayload(outputId, payload) {
+        if (payload && payload.account) {
+          setActiveAccount(payload.account);
+        }
+        setOutput(outputId, payload);
+      }
+
       async function runAction(action) {
         try {
           switch (action) {
             case "me":
-              setOutput("read-output", await requestJson("/api/me"));
+              handleCredentialedPayload("read-output", await requestCredentialed("/api/me", {}));
               break;
             case "alerts":
-              setOutput("read-output", await requestJson("/api/alerts"));
+              handleCredentialedPayload("read-output", await requestCredentialed("/api/alerts", {}));
               break;
             case "mentions":
-              setOutput("read-output", await requestJson("/api/mentions"));
+              handleCredentialedPayload("read-output", await requestCredentialed("/api/mentions", {}));
               break;
             case "thread": {
-              const plurkId = Number(document.getElementById("thread-plurk-id").value);
-              setOutput("read-output", await requestJson("/api/thread?plurkId=" + plurkId));
+              const plurkId = Number(getValue("thread-plurk-id"));
+              handleCredentialedPayload(
+                "read-output",
+                await requestCredentialed("/api/thread", { plurkId })
+              );
               break;
             }
             case "post":
-              setOutput(
+              handleCredentialedPayload(
                 "post-output",
-                await requestJson("/api/post", {
-                  method: "POST",
-                  body: JSON.stringify({
-                    qualifier: document.getElementById("post-qualifier").value || undefined,
-                    content: document.getElementById("post-content").value
-                  })
+                await requestCredentialed("/api/post", {
+                  qualifier: getValue("post-qualifier") || undefined,
+                  content: getValue("post-content")
                 })
               );
               break;
             case "reply":
-              setOutput(
+              handleCredentialedPayload(
                 "reply-output",
-                await requestJson("/api/reply", {
-                  method: "POST",
-                  body: JSON.stringify({
-                    plurkId: Number(document.getElementById("reply-plurk-id").value),
-                    qualifier: document.getElementById("reply-qualifier").value || undefined,
-                    content: document.getElementById("reply-content").value
-                  })
+                await requestCredentialed("/api/reply", {
+                  plurkId: Number(getValue("reply-plurk-id")),
+                  qualifier: getValue("reply-qualifier") || undefined,
+                  content: getValue("reply-content")
                 })
               );
               break;
@@ -253,6 +321,20 @@ async function readJsonBody(request: http.IncomingMessage): Promise<unknown> {
   return raw.length > 0 ? JSON.parse(raw) : {};
 }
 
+function toBodyRecord(body: unknown): Record<string, unknown> {
+  return body && typeof body === "object" ? (body as Record<string, unknown>) : {};
+}
+
+function readCredentials(body: Record<string, unknown>): PlurkCredentialsInput {
+  const credentials = toBodyRecord(body.credentials);
+  return {
+    appKey: String(credentials.appKey ?? ""),
+    appSecret: String(credentials.appSecret ?? ""),
+    accessToken: String(credentials.accessToken ?? ""),
+    accessTokenSecret: String(credentials.accessTokenSecret ?? ""),
+  };
+}
+
 function createErrorPayload(error: unknown): Record<string, unknown> {
   const serviceError = toServiceError(error);
   return {
@@ -266,6 +348,22 @@ function createErrorPayload(error: unknown): Record<string, unknown> {
 export interface DebugServerHandle {
   readonly url: string;
   close(): Promise<void>;
+}
+
+async function respondCredentialedAction<T>(
+  request: http.IncomingMessage,
+  response: http.ServerResponse,
+  application: PlurkApplication,
+  execute: (
+    credentials: PlurkCredentialsInput,
+    body: Record<string, unknown>,
+  ) => Promise<T>,
+): Promise<void> {
+  const body = toBodyRecord(await readJsonBody(request));
+  const credentials = readCredentials(body);
+  const data = await execute(credentials, body);
+  const account = await application.getAuthenticatedAccount(credentials);
+  respondJson(response, 200, { account, data });
 }
 
 export async function startDebugServer(
@@ -301,52 +399,65 @@ export async function startDebugServer(
         return;
       }
 
-      if (request.method === "GET" && url.pathname === "/api/me") {
-        respondJson(response, 200, await application.getMe("web"));
+      if (request.method === "POST" && url.pathname === "/api/me") {
+        await respondCredentialedAction(request, response, application, (credentials) =>
+          application.getMe("web", credentials),
+        );
         return;
       }
 
-      if (request.method === "GET" && url.pathname === "/api/alerts") {
-        respondJson(response, 200, await application.getAlerts("web"));
+      if (request.method === "POST" && url.pathname === "/api/alerts") {
+        await respondCredentialedAction(request, response, application, (credentials) =>
+          application.getAlerts("web", credentials),
+        );
         return;
       }
 
-      if (request.method === "GET" && url.pathname === "/api/mentions") {
-        respondJson(response, 200, await application.getMentionsContext("web"));
+      if (request.method === "POST" && url.pathname === "/api/mentions") {
+        await respondCredentialedAction(request, response, application, (credentials) =>
+          application.getMentionsContext("web", credentials),
+        );
         return;
       }
 
-      if (request.method === "GET" && url.pathname === "/api/thread") {
-        const plurkId = Number.parseInt(url.searchParams.get("plurkId") ?? "", 10);
-        respondJson(response, 200, await application.getThreadContext("web", plurkId));
+      if (request.method === "POST" && url.pathname === "/api/thread") {
+        await respondCredentialedAction(
+          request,
+          response,
+          application,
+          (credentials, body) =>
+            application.getThreadContext("web", credentials, Number(body.plurkId)),
+        );
         return;
       }
 
       if (request.method === "POST" && url.pathname === "/api/post") {
-        const body = (await readJsonBody(request)) as Record<string, unknown>;
-        respondJson(
+        await respondCredentialedAction(
+          request,
           response,
-          200,
-          await application.createPlurk("web", {
-            content: String(body.content ?? ""),
-            qualifier:
-              typeof body.qualifier === "string" ? body.qualifier : undefined,
-          }),
+          application,
+          (credentials, body) =>
+            application.createPlurk("web", credentials, {
+              content: String(body.content ?? ""),
+              qualifier:
+                typeof body.qualifier === "string" ? body.qualifier : undefined,
+            }),
         );
         return;
       }
 
       if (request.method === "POST" && url.pathname === "/api/reply") {
-        const body = (await readJsonBody(request)) as Record<string, unknown>;
-        respondJson(
+        await respondCredentialedAction(
+          request,
           response,
-          200,
-          await application.createReply("web", {
-            plurkId: Number(body.plurkId),
-            content: String(body.content ?? ""),
-            qualifier:
-              typeof body.qualifier === "string" ? body.qualifier : undefined,
-          }),
+          application,
+          (credentials, body) =>
+            application.createReply("web", credentials, {
+              plurkId: Number(body.plurkId),
+              content: String(body.content ?? ""),
+              qualifier:
+                typeof body.qualifier === "string" ? body.qualifier : undefined,
+            }),
         );
         return;
       }

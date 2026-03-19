@@ -1,17 +1,64 @@
 import type { AppConfig } from "../config/appConfig.js";
 import { ServiceError } from "../domain/errors.js";
 import { getLocalDayKey, minutesToMilliseconds } from "../domain/time.js";
-import type { PolicyState } from "../domain/types.js";
+import type {
+  AccountPolicyState,
+  AuthenticatedAccount,
+  PolicyState,
+} from "../domain/types.js";
 import type { PolicyStateStore } from "../storage/policyStateStore.js";
 
-function buildEmptyState(currentDay: string, now: Date): PolicyState {
+function buildEmptyPolicyState(now: Date): PolicyState {
   return {
-    version: 1,
+    version: 2,
+    accounts: {},
+    updatedAt: now.toISOString(),
+  };
+}
+
+function buildEmptyAccountState(
+  currentDay: string,
+  now: Date,
+  account: AuthenticatedAccount,
+): AccountPolicyState {
+  return {
     currentDay,
     postCount: 0,
     replyCooldowns: {},
     updatedAt: now.toISOString(),
+    nickName: account.nickName,
   };
+}
+
+function isAccountPolicyState(value: unknown): value is AccountPolicyState {
+  return Boolean(
+    value &&
+      typeof value === "object" &&
+      typeof (value as AccountPolicyState).currentDay === "string" &&
+      typeof (value as AccountPolicyState).postCount === "number" &&
+      (value as AccountPolicyState).replyCooldowns &&
+      typeof (value as AccountPolicyState).replyCooldowns === "object" &&
+      typeof (value as AccountPolicyState).updatedAt === "string",
+  );
+}
+
+function isPolicyState(value: unknown): value is PolicyState {
+  if (
+    !value ||
+    typeof value !== "object" ||
+    (value as PolicyState).version !== 2 ||
+    !(value as PolicyState).accounts ||
+    typeof (value as PolicyState).accounts !== "object" ||
+    typeof (value as PolicyState).updatedAt !== "string"
+  ) {
+    return false;
+  }
+
+  return Object.values((value as PolicyState).accounts).every(isAccountPolicyState);
+}
+
+function getAccountKey(account: AuthenticatedAccount): string {
+  return String(account.userId);
 }
 
 export class PolicyService {
@@ -31,52 +78,48 @@ export class PolicyService {
     recover: () => Promise<PolicyState>,
     now = new Date(),
   ): Promise<PolicyService> {
-    const currentDay = getLocalDayKey(now, config.timeZone);
     const existing = await store.read();
 
     let initialState: PolicyState;
-    if (
-      existing &&
-      existing.version === 1 &&
-      typeof existing.currentDay === "string" &&
-      typeof existing.postCount === "number" &&
-      existing.replyCooldowns &&
-      typeof existing.replyCooldowns === "object"
-    ) {
+    if (isPolicyState(existing)) {
       initialState = existing;
     } else {
-      initialState = await recover();
-      await store.write(initialState);
-    }
-
-    if (initialState.currentDay !== currentDay) {
-      initialState = buildEmptyState(currentDay, now);
+      const recovered = await recover();
+      initialState = isPolicyState(recovered) ? recovered : buildEmptyPolicyState(now);
       await store.write(initialState);
     }
 
     return new PolicyService(config, store, initialState);
   }
 
-  public getSnapshot(now = new Date()): PolicyState {
-    this.refreshForDay(now);
+  public getSnapshot(): PolicyState {
     return this.state;
   }
 
-  public async assertCanCreatePost(now = new Date()): Promise<void> {
-    this.refreshForDay(now);
-    if (this.state.postCount >= this.config.dailyPostLimit) {
+  public async assertCanCreatePost(
+    account: AuthenticatedAccount,
+    now = new Date(),
+  ): Promise<void> {
+    const accountState = await this.ensureAccountState(account, now);
+    if (accountState.postCount >= this.config.dailyPostLimit) {
       throw new ServiceError("policy", "Daily post limit has been exhausted", {
         metadata: {
+          userId: account.userId,
+          nickName: account.nickName,
           dailyPostLimit: this.config.dailyPostLimit,
-          postCount: this.state.postCount,
+          postCount: accountState.postCount,
         },
       });
     }
   }
 
-  public async assertCanReply(threadId: number, now = new Date()): Promise<void> {
-    this.refreshForDay(now);
-    const cooldownTimestamp = this.state.replyCooldowns[String(threadId)];
+  public async assertCanReply(
+    account: AuthenticatedAccount,
+    threadId: number,
+    now = new Date(),
+  ): Promise<void> {
+    const accountState = await this.ensureAccountState(account, now);
+    const cooldownTimestamp = accountState.replyCooldowns[String(threadId)];
     if (!cooldownTimestamp) {
       return;
     }
@@ -91,6 +134,8 @@ export class PolicyService {
     if (remainingMs > 0) {
       throw new ServiceError("policy", "Reply cooldown is still active for this thread", {
         metadata: {
+          userId: account.userId,
+          nickName: account.nickName,
           threadId,
           replyCooldownMinutes: this.config.replyCooldownMinutes,
           remainingMs,
@@ -99,36 +144,87 @@ export class PolicyService {
     }
   }
 
-  public async recordSuccessfulPost(now = new Date()): Promise<void> {
-    this.refreshForDay(now);
+  public async recordSuccessfulPost(
+    account: AuthenticatedAccount,
+    now = new Date(),
+  ): Promise<void> {
+    const accountKey = getAccountKey(account);
+    const accountState = await this.ensureAccountState(account, now);
     this.state = {
       ...this.state,
-      postCount: this.state.postCount + 1,
-      updatedAt: now.toISOString(),
-    };
-    await this.store.write(this.state);
-  }
-
-  public async recordSuccessfulReply(threadId: number, now = new Date()): Promise<void> {
-    this.refreshForDay(now);
-    this.state = {
-      ...this.state,
-      replyCooldowns: {
-        ...this.state.replyCooldowns,
-        [String(threadId)]: now.toISOString(),
+      accounts: {
+        ...this.state.accounts,
+        [accountKey]: {
+          ...accountState,
+          postCount: accountState.postCount + 1,
+          updatedAt: now.toISOString(),
+          nickName: account.nickName ?? accountState.nickName,
+        },
       },
       updatedAt: now.toISOString(),
     };
     await this.store.write(this.state);
   }
 
-  private refreshForDay(now: Date): void {
+  public async recordSuccessfulReply(
+    account: AuthenticatedAccount,
+    threadId: number,
+    now = new Date(),
+  ): Promise<void> {
+    const accountKey = getAccountKey(account);
+    const accountState = await this.ensureAccountState(account, now);
+    this.state = {
+      ...this.state,
+      accounts: {
+        ...this.state.accounts,
+        [accountKey]: {
+          ...accountState,
+          replyCooldowns: {
+            ...accountState.replyCooldowns,
+            [String(threadId)]: now.toISOString(),
+          },
+          updatedAt: now.toISOString(),
+          nickName: account.nickName ?? accountState.nickName,
+        },
+      },
+      updatedAt: now.toISOString(),
+    };
+    await this.store.write(this.state);
+  }
+
+  private async ensureAccountState(
+    account: AuthenticatedAccount,
+    now: Date,
+  ): Promise<AccountPolicyState> {
     const currentDay = getLocalDayKey(now, this.config.timeZone);
-    if (this.state.currentDay === currentDay) {
-      return;
+    const accountKey = getAccountKey(account);
+    const existing = this.state.accounts[accountKey];
+
+    let nextState: AccountPolicyState;
+    if (!existing || existing.currentDay !== currentDay) {
+      nextState = buildEmptyAccountState(currentDay, now, account);
+    } else if (account.nickName && existing.nickName !== account.nickName) {
+      nextState = {
+        ...existing,
+        nickName: account.nickName,
+        updatedAt: now.toISOString(),
+      };
+    } else {
+      nextState = existing;
     }
 
-    this.state = buildEmptyState(currentDay, now);
-    void this.store.write(this.state);
+    if (nextState !== existing) {
+      this.state = {
+        ...this.state,
+        accounts: {
+          ...this.state.accounts,
+          [accountKey]: nextState,
+        },
+        updatedAt: now.toISOString(),
+      };
+      await this.store.write(this.state);
+    }
+
+    return nextState;
   }
 }

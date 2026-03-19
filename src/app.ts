@@ -11,7 +11,6 @@ export interface RuntimeContext {
   readonly auditLogStore: AuditLogStore;
   readonly policyStateStore: PolicyStateStore;
   readonly policyService: PolicyService;
-  readonly plurkClient: PlurkClient;
   readonly application: PlurkApplication;
 }
 
@@ -22,12 +21,6 @@ export async function createRuntimeContext(
   const config = loadConfig(env, cwd);
   const auditLogStore = new AuditLogStore(config.auditDirectory, config.timeZone);
   const policyStateStore = new PolicyStateStore(config.policyStatePath);
-  const plurkClient = new PlurkClient({
-    consumerKey: config.plurkAppKey,
-    consumerSecret: config.plurkAppSecret,
-    accessToken: config.plurkAccessToken,
-    accessTokenSecret: config.plurkAccessTokenSecret,
-  });
 
   const policyService = await PolicyService.create(
     config,
@@ -37,9 +30,15 @@ export async function createRuntimeContext(
 
   const application = new PlurkApplication(
     config,
-    plurkClient,
     auditLogStore,
     policyService,
+    (credentials) =>
+      new PlurkClient({
+        consumerKey: credentials.appKey,
+        consumerSecret: credentials.appSecret,
+        accessToken: credentials.accessToken,
+        accessTokenSecret: credentials.accessTokenSecret,
+      }),
   );
 
   return {
@@ -47,7 +46,6 @@ export async function createRuntimeContext(
     auditLogStore,
     policyStateStore,
     policyService,
-    plurkClient,
     application,
   };
 }

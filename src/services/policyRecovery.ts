@@ -1,6 +1,10 @@
 import type { AppConfig } from "../config/appConfig.js";
 import { getLocalDayKey, isRecentEnough, minutesToMilliseconds } from "../domain/time.js";
-import type { AuditEvent, PolicyState } from "../domain/types.js";
+import type {
+  AccountPolicyState,
+  AuditEvent,
+  PolicyState,
+} from "../domain/types.js";
 import type { AuditLogStore } from "../storage/auditLogStore.js";
 
 function isSuccessfulWrite(
@@ -17,17 +21,35 @@ export async function rebuildPolicyStateFromAudit(
 ): Promise<PolicyState> {
   const currentDay = getLocalDayKey(now, config.timeZone);
   const entries = await auditLogStore.listAll();
-  const replyCooldowns: Record<string, string> = {};
-  let postCount = 0;
+  const accounts: Record<string, AccountPolicyState> = {};
 
   const cooldownCutoffMs = minutesToMilliseconds(config.replyCooldownMinutes);
 
   for (const entry of entries) {
+    const account = entry.account;
+    if (!account || !Number.isInteger(account.userId) || account.userId <= 0) {
+      continue;
+    }
+
+    const accountKey = String(account.userId);
+    const existing = accounts[accountKey] ?? {
+      currentDay,
+      postCount: 0,
+      replyCooldowns: {},
+      updatedAt: now.toISOString(),
+      nickName: account.nickName,
+    };
+
+    let nextState: AccountPolicyState = existing;
+
     if (
       isSuccessfulWrite(entry, "create-plurk") &&
       getLocalDayKey(new Date(entry.timestamp), config.timeZone) === currentDay
     ) {
-      postCount += 1;
+      nextState = {
+        ...nextState,
+        postCount: nextState.postCount + 1,
+      };
     }
 
     const threadId = entry.targetIds?.threadId;
@@ -36,15 +58,25 @@ export async function rebuildPolicyStateFromAudit(
       isSuccessfulWrite(entry, "respond-to-plurk") &&
       isRecentEnough(entry.timestamp, now, cooldownCutoffMs)
     ) {
-      replyCooldowns[String(threadId)] = entry.timestamp;
+      nextState = {
+        ...nextState,
+        replyCooldowns: {
+          ...nextState.replyCooldowns,
+          [String(threadId)]: entry.timestamp,
+        },
+      };
     }
+
+    accounts[accountKey] = {
+      ...nextState,
+      nickName: account.nickName ?? nextState.nickName,
+      updatedAt: now.toISOString(),
+    };
   }
 
   return {
-    version: 1,
-    currentDay,
-    postCount,
-    replyCooldowns,
+    version: 2,
+    accounts,
     updatedAt: now.toISOString(),
   };
 }

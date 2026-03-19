@@ -14,6 +14,19 @@ export type ActionType =
   | "create-plurk"
   | "respond-to-plurk";
 
+export interface PlurkCredentialsInput {
+  readonly appKey: string;
+  readonly appSecret: string;
+  readonly accessToken: string;
+  readonly accessTokenSecret: string;
+}
+
+export interface AuthenticatedAccount {
+  readonly userId: number;
+  readonly nickName?: string;
+  readonly displayName?: string;
+}
+
 export interface ActorSummary {
   readonly id: number;
   readonly nickName?: string;
@@ -92,10 +105,7 @@ export interface SanitizedConfigSummary {
   readonly dataDirectory: string;
   readonly auditDirectory: string;
   readonly policyStatePath: string;
-  readonly hasAppKey: boolean;
-  readonly hasAppSecret: boolean;
-  readonly hasAccessToken: boolean;
-  readonly hasAccessTokenSecret: boolean;
+  readonly credentialMode: "request-scoped";
 }
 
 export interface AuditEvent {
@@ -104,6 +114,7 @@ export interface AuditEvent {
   readonly eventType: AuditEventType;
   readonly actionId: string;
   readonly actionType: ActionType;
+  readonly account?: AuthenticatedAccount;
   readonly requestSummary?: Record<string, unknown>;
   readonly policyDecision?: Record<string, unknown>;
   readonly targetIds?: {
@@ -120,10 +131,16 @@ export interface AuditEvent {
   };
 }
 
-export interface PolicyState {
-  readonly version: 1;
+export interface AccountPolicyState {
   readonly currentDay: string;
   readonly postCount: number;
   readonly replyCooldowns: Record<string, string>;
+  readonly updatedAt: string;
+  readonly nickName?: string;
+}
+
+export interface PolicyState {
+  readonly version: 2;
+  readonly accounts: Record<string, AccountPolicyState>;
   readonly updatedAt: string;
 }

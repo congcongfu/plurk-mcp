@@ -2,7 +2,7 @@
 
 `plurk-mcp` is a guarded Plurk MCP execution layer for OpenClaw.
 
-It is designed for a single Plurk account and gives an agent a narrow, controlled tool surface for:
+It is designed for MCP callers that may operate multiple Plurk accounts and gives an agent a narrow, controlled tool surface for:
 
 - reading account, alert, mention, and thread context
 - creating new plurks
@@ -14,6 +14,7 @@ This repository does not implement editorial strategy, scheduling logic, or camp
 ## Features
 
 - npm-installable CLI package with dedicated `MCP` and `debug` entrypoints
+- request-scoped Plurk credentials so each tool call can target a different account
 - Plurk OAuth 1.0a request signing
 - approved v1 tool surface only:
   - `plurk_get_me`
@@ -48,8 +49,7 @@ Not exposed in v1:
 ## Requirements
 
 - Node.js `>= 22`
-- a Plurk application key and secret
-- a Plurk access token and access token secret for the target account
+- a caller that can supply a Plurk application key, application secret, access token, and access token secret with each MCP tool call or debug action
 
 ## Install
 
@@ -88,15 +88,6 @@ npx plurk-mcp debug
 
 ## Environment Variables
 
-Required:
-
-```bash
-export PLURK_APP_KEY="..."
-export PLURK_APP_SECRET="..."
-export PLURK_ACCESS_TOKEN="..."
-export PLURK_ACCESS_TOKEN_SECRET="..."
-```
-
 Optional:
 
 ```bash
@@ -125,25 +116,40 @@ Meaning of the optional values:
 
 ## MCP Tools
 
+Every supported MCP tool now requires a `credentials` object:
+
+```json
+{
+  "credentials": {
+    "appKey": "your-app-key",
+    "appSecret": "your-app-secret",
+    "accessToken": "your-access-token",
+    "accessTokenSecret": "your-access-token-secret"
+  }
+}
+```
+
+This is a breaking change from the original env-bound single-account model.
+
 ### `plurk_get_me`
 
-Returns the authenticated account profile used by this server.
+Returns the authenticated account profile for the credentials supplied in this call.
 
 ### `plurk_get_alerts`
 
-Returns recent normalized alerts for operator review.
+Returns recent normalized alerts for the credentials supplied in this call.
 
 ### `plurk_get_mentions_context`
 
-Returns recent mention-driven interactions suitable for summarization or reply planning.
+Returns recent mention-driven interactions suitable for summarization or reply planning for the credentials supplied in this call.
 
 ### `plurk_get_thread_context`
 
-Returns the parent plurk plus normalized replies for a specific thread.
+Returns the parent plurk plus normalized replies for a specific thread using the credentials supplied in this call.
 
 ### `plurk_post`
 
-Creates a new plurk and consumes daily new-post quota.
+Creates a new plurk and consumes the daily new-post quota for the authenticated account tied to the supplied credentials.
 
 ### `plurk_reply`
 
@@ -158,9 +164,9 @@ Replies outside that boundary are rejected before the server calls Plurk.
 
 The server enforces these rules regardless of what the agent asks it to do:
 
-- new posts are limited to `10` per local day by default
-- replies do not consume the daily post budget
-- replies in the same thread are rate-limited with a default `15` minute cooldown
+- new posts are limited to `10` per local day by default for each authenticated account
+- replies do not consume the daily post budget for that account
+- replies in the same thread are rate-limited with a default `15` minute cooldown for that account
 - unsupported high-risk actions are not registered as tools
 - policy denials and upstream failures are logged locally
 
@@ -171,10 +177,14 @@ The debug console is local-only by default and is intended for operator testing,
 It provides:
 
 - sanitized runtime configuration summary
+- manual credential inputs for app key, app secret, access token, and access token secret
+- active-account summary for the credentials used by the latest successful action
 - buttons and forms for approved v1 actions only
 - normalized JSON responses
 - policy-denial visibility
 - recent audit log inspection
+
+Credential-bearing debug actions use JSON `POST` bodies so secrets do not appear in query strings.
 
 Default URL:
 
@@ -195,6 +205,7 @@ The audit log records:
 - successful writes
 - policy denials
 - upstream failures
+- authenticated account attribution when available
 
 Secrets are intentionally excluded from the logged metadata.
 
@@ -207,10 +218,6 @@ Secrets are intentionally excluded from the logged metadata.
       "command": "npx",
       "args": ["plurk-mcp"],
       "env": {
-        "PLURK_APP_KEY": "your-app-key",
-        "PLURK_APP_SECRET": "your-app-secret",
-        "PLURK_ACCESS_TOKEN": "your-access-token",
-        "PLURK_ACCESS_TOKEN_SECRET": "your-access-token-secret",
         "PLURK_MCP_TIMEZONE": "UTC",
         "PLURK_MCP_DAILY_POST_LIMIT": "10",
         "PLURK_MCP_REPLY_COOLDOWN_MINUTES": "15"
@@ -219,6 +226,8 @@ Secrets are intentionally excluded from the logged metadata.
   }
 }
 ```
+
+Your MCP caller must now inject the Plurk credential bundle into each tool invocation instead of binding one account through process env vars.
 
 ## Development
 

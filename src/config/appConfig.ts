@@ -5,10 +5,6 @@ import { assertValidTimeZone } from "../domain/time.js";
 import type { SanitizedConfigSummary } from "../domain/types.js";
 
 export interface AppConfig {
-  readonly plurkAppKey: string;
-  readonly plurkAppSecret: string;
-  readonly plurkAccessToken: string;
-  readonly plurkAccessTokenSecret: string;
   readonly timeZone: string;
   readonly dailyPostLimit: number;
   readonly replyCooldownMinutes: number;
@@ -18,13 +14,6 @@ export interface AppConfig {
   readonly auditDirectory: string;
   readonly policyStatePath: string;
 }
-
-const REQUIRED_ENV_VARS = [
-  "PLURK_APP_KEY",
-  "PLURK_APP_SECRET",
-  "PLURK_ACCESS_TOKEN",
-  "PLURK_ACCESS_TOKEN_SECRET",
-] as const;
 
 const DEFAULT_TIME_ZONE = "UTC";
 const DEFAULT_DAILY_POST_LIMIT = 10;
@@ -56,13 +45,6 @@ export function loadConfig(
   env: NodeJS.ProcessEnv = process.env,
   cwd = process.cwd(),
 ): AppConfig {
-  const missing = REQUIRED_ENV_VARS.filter((name) => !env[name]);
-  if (missing.length > 0) {
-    throw new ServiceError("config", "Missing required Plurk credentials", {
-      metadata: { missing },
-    });
-  }
-
   const timeZone = env.PLURK_MCP_TIMEZONE || DEFAULT_TIME_ZONE;
   try {
     assertValidTimeZone(timeZone);
@@ -78,10 +60,6 @@ export function loadConfig(
   const policyStatePath = path.join(dataDirectory, "policy-state.json");
 
   return {
-    plurkAppKey: env.PLURK_APP_KEY as string,
-    plurkAppSecret: env.PLURK_APP_SECRET as string,
-    plurkAccessToken: env.PLURK_ACCESS_TOKEN as string,
-    plurkAccessTokenSecret: env.PLURK_ACCESS_TOKEN_SECRET as string,
     timeZone,
     dailyPostLimit: readIntegerEnv(
       env,
@@ -111,9 +89,6 @@ export function sanitizeConfigSummary(config: AppConfig): SanitizedConfigSummary
     dataDirectory: config.dataDirectory,
     auditDirectory: config.auditDirectory,
     policyStatePath: config.policyStatePath,
-    hasAppKey: config.plurkAppKey.length > 0,
-    hasAppSecret: config.plurkAppSecret.length > 0,
-    hasAccessToken: config.plurkAccessToken.length > 0,
-    hasAccessTokenSecret: config.plurkAccessTokenSecret.length > 0,
+    credentialMode: "request-scoped",
   };
 }
